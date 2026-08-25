@@ -393,9 +393,49 @@ let MOCK_ROUTING_RULES: RoutingRule[] = [
 
 // Mock API Class Implementation
 export class MockPlatformApi {
-  // Applications
-  static async getApplications(): Promise<Application[]> {
-    return [...MOCK_APPLICATIONS];
+  // Async API Operations
+  static async getApplications(queueType?: QueueType): Promise<Application[]> {
+    try {
+      const url = queueType 
+        ? `http://localhost:8000/api/v1/applications?queue_type=${queueType}`
+        : `http://localhost:8000/api/v1/applications`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          // Merge API data into local applications
+          return data.map((a: any) => ({
+            id: a.id,
+            title: a.title,
+            applicant_id: a.applicant_id || 'app-user-001',
+            applicant_name: a.applicant_name,
+            applicant_type: a.applicant_type,
+            scheme_type: a.scheme_type,
+            status: a.status,
+            district: a.district,
+            requested_funding_amount: a.requested_funding_amount,
+            queue_type: a.queue_type,
+            submitted_at: a.submitted_at,
+            created_at: a.created_at,
+            retention_expires_at: a.retention_expires_at || new Date(Date.now() + 7 * 365 * 86400000).toISOString(),
+            score: a.score,
+            documents: [],
+            extracted_fields: [],
+            fraud_flags: [],
+            decisions: []
+          }));
+        }
+      }
+    } catch (e) {
+      console.warn("Backend API offline, falling back to browser memory:", e);
+    }
+    if (queueType) {
+      if (queueType === 'NORMAL_REVIEW') {
+        return MOCK_APPLICATIONS.filter(a => a.queue_type === 'NORMAL_REVIEW' || !a.queue_type);
+      }
+      return MOCK_APPLICATIONS.filter(a => a.queue_type === queueType);
+    }
+    return MOCK_APPLICATIONS;
   }
 
   static async getApplicationById(id: string): Promise<Application | undefined> {
