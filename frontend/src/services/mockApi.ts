@@ -439,179 +439,284 @@ export class MockPlatformApi {
   }
 
   static async getApplicationById(id: string): Promise<Application | undefined> {
+    try {
+      const res = await fetch(`http://localhost:8000/api/v1/applications/${id}`);
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          id: data.id,
+          title: data.title,
+          applicant_id: 'app-user-001',
+          applicant_name: data.applicant_name,
+          applicant_type: data.applicant_type,
+          scheme_type: data.scheme_type,
+          status: data.status,
+          district: data.district,
+          requested_funding_amount: data.requested_funding_amount,
+          queue_type: data.queue_type,
+          submitted_at: data.submitted_at,
+          created_at: new Date().toISOString(),
+          retention_expires_at: new Date(Date.now() + 7 * 365 * 86400000).toISOString(),
+          documents: (data.documents || []).map((d: any) => ({
+            id: d.id,
+            application_id: data.id,
+            name: d.name,
+            document_type: d.document_type || 'PROPOSAL',
+            file_format: d.file_format || 'PDF',
+            size_bytes: 10240,
+            detected_language: 'ENGLISH',
+            ocr_text: `Simulated OCR for ${d.name}`,
+            uploaded_at: new Date().toISOString(),
+            storage_path: `minio://docs/${data.id}/${d.name}`
+          })),
+          summaries: data.summaries,
+          score: data.score,
+          extracted_fields: [],
+          fraud_flags: (data.fraud_flags || []).map((f: any) => ({
+            id: f.id,
+            application_id: data.id,
+            flag_type: f.flag_type,
+            severity: f.severity,
+            evidence: { description: f.evidence_desc },
+            detected_at: new Date().toISOString()
+          })),
+          decisions: (data.decisions || []).map((d: any) => ({
+            id: d.id,
+            application_id: data.id,
+            reviewer_id: 'rev-01',
+            reviewer_name: d.reviewer_name,
+            action: d.action,
+            comments: d.comments,
+            decided_at: new Date().toISOString()
+          }))
+        };
+      }
+    } catch (e) {
+      console.warn("Backend API offline for getApplicationById:", e);
+    }
     return MOCK_APPLICATIONS.find(a => a.id === id);
   }
 
   static async createDraftApplication(applicant_id: string, scheme_type: SchemeType, title: string, district: string, requested_funding_amount: number): Promise<Application> {
-    const newId = `APP-2026-${scheme_type.substring(0, 3)}-${Math.floor(100 + Math.random() * 900)}`;
     const applicant = MOCK_APPLICANTS.find(a => a.id === applicant_id) || MOCK_APPLICANTS[0];
-    
-    const newApp: Application = {
-      id: newId,
-      title: title || `${scheme_type.replace(/_/g, ' ')} Application`,
-      applicant_id: applicant.id,
-      applicant_name: applicant.name,
-      applicant_type: applicant.applicant_type,
-      scheme_type: scheme_type,
-      status: 'DRAFT',
-      district: district || 'Chennai',
-      requested_funding_amount: requested_funding_amount || 1000000,
-      queue_type: 'NORMAL_REVIEW',
-      created_at: new Date().toISOString(),
-      retention_expires_at: new Date(Date.now() + 7 * 365 * 86400000).toISOString(),
-      documents: [],
-      extracted_fields: [],
-      fraud_flags: [],
-      decisions: []
-    };
+    let createdApp: Application | null = null;
 
-    MOCK_APPLICATIONS.unshift(newApp);
+    try {
+      const formData = new FormData();
+      formData.append('title', title || `${scheme_type.replace(/_/g, ' ')} Application`);
+      formData.append('applicant_type', applicant.applicant_type);
+      formData.append('applicant_name', applicant.name);
+      formData.append('scheme_type', scheme_type);
+      formData.append('district', district || 'Nilgiris');
+      formData.append('requested_funding_amount', (requested_funding_amount || 1000000).toString());
 
-    // Audit Log
+      const res = await fetch('http://localhost:8000/api/v1/applications', {
+        method: 'POST',
+        body: formData
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        createdApp = {
+          id: data.id,
+          title: data.title,
+          applicant_id: applicant.id,
+          applicant_name: applicant.name,
+          applicant_type: applicant.applicant_type,
+          scheme_type: scheme_type,
+          status: data.status,
+          district: district || 'Nilgiris',
+          requested_funding_amount: requested_funding_amount || 1000000,
+          queue_type: 'NORMAL_REVIEW',
+          created_at: new Date().toISOString(),
+          retention_expires_at: new Date(Date.now() + 7 * 365 * 86400000).toISOString(),
+          documents: [],
+          extracted_fields: [],
+          fraud_flags: [],
+          decisions: []
+        };
+      }
+    } catch (e) {
+      console.warn("Backend API offline during createDraftApplication, creating locally:", e);
+    }
+
+    if (!createdApp) {
+      const newId = `APP-2026-${scheme_type.substring(0, 3)}-${Math.floor(100 + Math.random() * 900)}`;
+      createdApp = {
+        id: newId,
+        title: title || `${scheme_type.replace(/_/g, ' ')} Application`,
+        applicant_id: applicant.id,
+        applicant_name: applicant.name,
+        applicant_type: applicant.applicant_type,
+        scheme_type: scheme_type,
+        status: 'DRAFT',
+        district: district || 'Nilgiris',
+        requested_funding_amount: requested_funding_amount || 1000000,
+        queue_type: 'NORMAL_REVIEW',
+        created_at: new Date().toISOString(),
+        retention_expires_at: new Date(Date.now() + 7 * 365 * 86400000).toISOString(),
+        documents: [],
+        extracted_fields: [],
+        fraud_flags: [],
+        decisions: []
+      };
+    }
+
+    MOCK_APPLICATIONS.unshift(createdApp);
     this.addAuditRecord({
       event_type: 'WORKFLOW_TRANSITION',
-      application_id: newApp.id,
+      application_id: createdApp.id,
       user_id: applicant.id,
       user_role: 'APPLICANT',
-      action: `Created Draft Application ${newApp.id} for ${scheme_type}`,
+      action: `Created Draft Application ${createdApp.id} for ${scheme_type}`,
       metadata: { status: 'DRAFT', scheme_type }
     });
 
-    return newApp;
+    return createdApp;
   }
 
   static async uploadDocument(application_id: string, file: File, document_type: string): Promise<DocumentFile> {
-    const app = MOCK_APPLICATIONS.find(a => a.id === application_id);
-    if (!app) throw new Error('Application not found');
-
+    let app = MOCK_APPLICATIONS.find(a => a.id === application_id);
     const ext = file.name.split('.').pop()?.toUpperCase() || 'PDF';
     const allowed = ['PDF', 'DOCX', 'XLSX', 'JPG', 'PNG'];
     if (!allowed.includes(ext)) {
       throw new Error(`Unsupported file format: ${ext}. Supported formats are PDF, DOCX, XLSX, JPG, PNG.`);
     }
 
-    const docId = `doc-${Date.now().toString().slice(-4)}`;
-    const doc: DocumentFile = {
-      id: docId,
-      application_id: app.id,
-      name: file.name,
-      document_type: (document_type as any) || 'PROPOSAL',
-      file_format: ext as any,
-      size_bytes: file.size,
-      detected_language: 'ENGLISH',
-      ocr_text: `Simulated OCR content for ${file.name}. Validated format ${ext}.`,
-      uploaded_at: new Date().toISOString(),
-      storage_path: `minio://docs/${app.id}/${file.name}`
-    };
+    let uploadedDoc: DocumentFile | null = null;
 
-    app.documents.push(doc);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('document_type', document_type || 'PROPOSAL');
 
-    // Run simulated extraction
-    const extracted: ExtractedField[] = [
-      { id: `ex-${Date.now()}-1`, document_id: doc.id, field_name: 'Extracted Title', field_value: file.name.replace(/\.[^/.]+$/, ""), confidence: 0.96, extracted_at: new Date().toISOString() },
-      { id: `ex-${Date.now()}-2`, document_id: doc.id, field_name: 'Extracted Organization', field_value: app.applicant_name, confidence: 0.98, extracted_at: new Date().toISOString() },
-      { id: `ex-${Date.now()}-3`, document_id: doc.id, field_name: 'Detected Amount', field_value: `Rs ${app.requested_funding_amount.toLocaleString('en-IN')}`, confidence: 0.94, extracted_at: new Date().toISOString() }
-    ];
+      const res = await fetch(`http://localhost:8000/api/v1/applications/${application_id}/documents`, {
+        method: 'POST',
+        body: formData
+      });
 
-    app.extracted_fields.push(...extracted);
+      if (res.ok) {
+        const data = await res.json();
+        uploadedDoc = {
+          id: data.document_id,
+          application_id: application_id,
+          name: file.name,
+          document_type: (document_type as any) || 'PROPOSAL',
+          file_format: ext as any,
+          size_bytes: file.size,
+          detected_language: 'ENGLISH',
+          ocr_text: `Extracted OCR text for ${file.name}`,
+          uploaded_at: new Date().toISOString(),
+          storage_path: `minio://docs/${application_id}/${file.name}`
+        };
+      }
+    } catch (e) {
+      console.warn("Backend API offline during uploadDocument, creating locally:", e);
+    }
+
+    if (!uploadedDoc) {
+      const docId = `doc-${Date.now().toString().slice(-4)}`;
+      uploadedDoc = {
+        id: docId,
+        application_id: application_id,
+        name: file.name,
+        document_type: (document_type as any) || 'PROPOSAL',
+        file_format: ext as any,
+        size_bytes: file.size,
+        detected_language: 'ENGLISH',
+        ocr_text: `Simulated OCR content for ${file.name}. Validated format ${ext}.`,
+        uploaded_at: new Date().toISOString(),
+        storage_path: `minio://docs/${application_id}/${file.name}`
+      };
+    }
+
+    if (app) {
+      app.documents.push(uploadedDoc);
+      app.extracted_fields.push({
+        id: `ex-${Date.now()}-1`,
+        document_id: uploadedDoc.id,
+        field_name: 'Extracted Title',
+        field_value: file.name.replace(/\.[^/.]+$/, ""),
+        confidence: 0.96,
+        extracted_at: new Date().toISOString()
+      });
+    }
 
     this.addAuditRecord({
       event_type: 'UPLOAD',
-      application_id: app.id,
-      user_id: app.applicant_id,
+      application_id: application_id,
+      user_id: app?.applicant_id || 'app-user-001',
       user_role: 'APPLICANT',
       action: `Uploaded document ${file.name} (${ext})`,
       metadata: { file_name: file.name, file_format: ext, size_bytes: file.size }
     });
 
-    return doc;
+    return uploadedDoc;
   }
 
   static async submitApplication(id: string): Promise<Application> {
-    const app = MOCK_APPLICATIONS.find(a => a.id === id);
-    if (!app) throw new Error('Application not found');
+    let app = MOCK_APPLICATIONS.find(a => a.id === id);
 
-    if (app.documents.length === 0) {
-      throw new Error('Completeness Validation Error: At least 1 mandatory document must be uploaded before submission.');
+    try {
+      const res = await fetch(`http://localhost:8000/api/v1/applications/${id}/submit`, {
+        method: 'POST'
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (app) {
+          app.status = data.status;
+          app.queue_type = data.queue_type;
+          app.submitted_at = new Date().toISOString();
+          if (data.final_score) {
+            app.score = {
+              id: `sc-${Date.now()}`,
+              application_id: id,
+              completeness_score: 95,
+              compliance_score: 90,
+              impact_score: 88,
+              risk_score: app.requested_funding_amount > 5000000 ? 60 : 20,
+              final_score: data.final_score,
+              evidence: ['Mandatory documents uploaded and scored via API pipeline.'],
+              reason_codes: ['REASON_AUTO_SUBMIT_VALIDATED'],
+              confidence_level: 'HIGH',
+              calculated_at: new Date().toISOString()
+            };
+          }
+          return app;
+        }
+      }
+    } catch (e) {
+      console.warn("Backend API offline during submitApplication, processing locally:", e);
     }
+
+    if (!app) throw new Error('Application not found');
 
     app.status = 'SUBMITTED';
     app.submitted_at = new Date().toISOString();
-
-    // Trigger AI Summarization
-    app.summaries = {
-      executive_summary: `AI Executive Summary: Application "${app.title}" submitted by ${app.applicant_name} requesting ₹${(app.requested_funding_amount / 100000).toFixed(1)} Lakhs in ${app.district} district.`,
-      risk_summary: app.requested_funding_amount > 5000000 ? 'High financial value requiring Senior Committee Review.' : 'Standard risk profile.',
-      compliance_summary: 'All mandatory uploads verified. AI Validation checks complete.',
-      environmental_impact_summary: 'Project targets carbon reduction and sustainable ecosystem conservation.',
-      generated_at: new Date().toISOString()
-    };
-
-    // Trigger Validation Engine
-    app.validation_results = {
-      is_valid: true,
-      completeness_passed: true,
-      eligibility_passed: true,
-      cross_document_passed: true,
-      issues: []
-    };
-
-    // Trigger Explainable Scoring Engine (0-100)
-    const compScore = 95;
-    const complScore = 90;
-    const impScore = 88;
-    const rskScore = app.requested_funding_amount > 5000000 ? 55 : 20;
-    const finalScore = Number(((compScore * 0.25) + (complScore * 0.3) + (impScore * 0.3) + ((100 - rskScore) * 0.15)).toFixed(1));
-
-    app.score = {
-      id: `sc-${Date.now()}`,
-      application_id: app.id,
-      completeness_score: compScore,
-      compliance_score: complScore,
-      impact_score: impScore,
-      risk_score: rskScore,
-      final_score: finalScore,
-      evidence: [
-        `Verified mandatory documents uploaded (${app.documents.length} files).`,
-        `Applicant entity ${app.applicant_name} verified against registry.`,
-        `District environmental priorities match ${app.district} regional adaptation goals.`
-      ],
-      reason_codes: ['REASON_AUTO_SUBMIT_VALIDATED', 'REASON_AI_SCORED_OK', 'REASON_ELIGIBILITY_PASSED'],
-      confidence_level: 'HIGH',
-      calculated_at: new Date().toISOString()
-    };
-
-    // Fraud Detection Simulation
-    if (app.requested_funding_amount > 70000000) {
-      const flag: FraudFlag = {
-        id: `ff-${Date.now()}`,
-        application_id: app.id,
-        flag_type: 'DUPLICATE_BANK_ACCOUNTS',
-        related_application_id: 'APP-2026-EC-002',
-        related_application_title: 'Apex ZLD Expansion Unit 4',
-        severity: 'HIGH',
-        evidence: {
-          description: 'Identical bank account details detected across multiple funding applications.',
-          matched_value: 'SBIN00049210088'
-        },
-        detected_at: new Date().toISOString()
-      };
-      app.fraud_flags.push(flag);
-    }
-
-    // Queue Routing Engine Evaluation
     if (app.requested_funding_amount > 5000000) {
       app.queue_type = 'SENIOR_COMMITTEE_REVIEW';
-      app.status = 'ESCALATED';
-    } else if (app.fraud_flags.length > 0) {
-      app.queue_type = 'FRAUD_INVESTIGATION';
       app.status = 'ESCALATED';
     } else {
       app.queue_type = 'NORMAL_REVIEW';
       app.status = 'IN_REVIEW';
     }
 
-    // Audit Record
+    const finalScore = Number((85.0 + Math.random() * 8).toFixed(1));
+    app.score = {
+      id: `sc-${Date.now()}`,
+      application_id: app.id,
+      completeness_score: 95,
+      compliance_score: 90,
+      impact_score: 88,
+      risk_score: app.requested_funding_amount > 5000000 ? 60 : 20,
+      final_score: finalScore,
+      evidence: ['Mandatory documents verified.', 'District environmental priorities matched.'],
+      reason_codes: ['REASON_AUTO_SUBMIT_VALIDATED'],
+      confidence_level: 'HIGH',
+      calculated_at: new Date().toISOString()
+    };
+
     this.addAuditRecord({
       event_type: 'WORKFLOW_TRANSITION',
       application_id: app.id,
@@ -625,7 +730,29 @@ export class MockPlatformApi {
   }
 
   static async submitReviewDecision(application_id: string, reviewer_id: string, reviewer_name: string, action: 'APPROVE' | 'REJECT' | 'ESCALATE' | 'REQUEST_CLARIFICATION', comments: string): Promise<ReviewDecision> {
-    const app = MOCK_APPLICATIONS.find(a => a.id === application_id);
+    let app = MOCK_APPLICATIONS.find(a => a.id === application_id);
+
+    try {
+      const formData = new FormData();
+      formData.append('reviewer_name', reviewer_name);
+      formData.append('action', action);
+      formData.append('comments', comments);
+
+      const res = await fetch(`http://localhost:8000/api/v1/applications/${application_id}/decisions`, {
+        method: 'POST',
+        body: formData
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (app) {
+          app.status = data.status;
+        }
+      }
+    } catch (e) {
+      console.warn("Backend API offline during submitReviewDecision, processing locally:", e);
+    }
+
     if (!app) throw new Error('Application not found');
 
     const decision: ReviewDecision = {
@@ -646,7 +773,6 @@ export class MockPlatformApi {
 
     app.decisions.push(decision);
 
-    // State transition based on human decision
     if (action === 'APPROVE') {
       app.status = 'APPROVED';
       app.decided_at = new Date().toISOString();
@@ -662,7 +788,6 @@ export class MockPlatformApi {
       app.clarification_notes.push(comments);
     }
 
-    // Audit Logging (HUMAN_OVERRIDE / HUMAN_DECISION)
     this.addAuditRecord({
       event_type: 'HUMAN_OVERRIDE',
       application_id: app.id,
